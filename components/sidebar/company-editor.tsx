@@ -25,7 +25,7 @@ interface CompanyEditorProps {
   onFocus: (id: string) => void;
 }
 
-type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
+type SaveState = "idle" | "pending" | "saving" | "saved" | "error" | "failed";
 
 const AUTOSAVE_DELAY = 450;
 
@@ -114,7 +114,10 @@ export function CompanyEditor({ company, suggestions, onClose, onDelete, onFocus
       } else if (err instanceof ValidationError) {
         setErrors((e) => ({ ...e, website: err.message }));
       } else {
+        // Network / server problem: unsaved values stay in the draft and are retried on the next edit.
         console.error(err);
+        setSaveState("failed");
+        return;
       }
       setSaveState("error");
     }
@@ -268,7 +271,7 @@ function SaveIndicator({ state }: { state: SaveState }) {
     <span
       className={cn(
         "mt-1 flex shrink-0 items-center gap-1 text-[11px] transition-opacity",
-        state === "error" ? "text-red-400" : "text-zinc-500",
+        state === "error" || state === "failed" ? "text-red-400" : "text-zinc-500",
       )}
       aria-live="polite"
     >
@@ -279,7 +282,7 @@ function SaveIndicator({ state }: { state: SaveState }) {
       ) : (
         <AlertCircle className="size-3" />
       )}
-      {state === "error" ? "Fix errors" : state === "saved" ? "Saved" : "Saving"}
+      {state === "error" ? "Fix errors" : state === "failed" ? "Not saved" : state === "saved" ? "Saved" : "Saving"}
     </span>
   );
 }

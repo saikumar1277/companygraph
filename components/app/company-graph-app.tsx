@@ -16,7 +16,20 @@ import { useGraphModel } from "@/hooks/use-graph-model";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { countValues, matchesFilters, QUICK_FILTER_PREDICATES } from "@/lib/company";
 import { buildSearchIndex, searchIndex } from "@/lib/search";
-import { bulkInsert, clearAll, db, deleteCompany, fillMissingFields, removeSampleData, type BulkInsertResult } from "@/lib/db";
+import {
+  bulkInsert,
+  clearAll,
+  deleteCompany,
+  DuplicateCompanyError,
+  fillMissingFields,
+  readLegacyCompanies,
+  removeSampleData,
+  restoreCompany,
+  type BulkInsertResult,
+} from "@/lib/db";
+import { ApiError } from "@/lib/api";
+import { useAuth } from "@/components/auth/auth-context";
+import { UserMenu } from "@/components/topbar/user-menu";
 import { fetchCompanyDetails, type LookupResult } from "@/lib/enrich/client";
 import { describeFields } from "@/lib/enrich/merge";
 import { looksLikeWebsite, normalizeDomain, splitCareersLink } from "@/lib/url";
@@ -71,8 +84,31 @@ function describeImport(r: BulkInsertResult): string {
   return parts.join(" · ");
 }
 
+const LEGACY_DONE_KEY = "cg:legacy-import-done";
+
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* private mode */
+  }
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof ApiError || err instanceof ImportError ? err.message : fallback;
+}
+
 export function CompanyGraphApp() {
-  const live = useCompanies();
+  const { user } = useAuth();
+  const live = useCompanies(user.id);
   const loading = live === undefined;
   const companies = live ?? NO_COMPANIES;
 
@@ -295,7 +331,7 @@ export function CompanyGraphApp() {
   const requestDelete = useCallback((company: Company) => {
     setConfirm({
       title: `Delete ${company.name}?`,
-      description: "This permanently removes the company and its notes from your local database.",
+      description: "This removes the company and its notes from your account.",
       confirmLabel: "Delete",
       onConfirm: async () => {
         try {
@@ -304,13 +340,17 @@ export function CompanyGraphApp() {
             action: {
               label: "Undo",
               onClick: () => {
-                db.companies.add(company).catch(() => toast.error("Could not restore company"));
+                restoreCompany(company).catch((err) =>
+                  toast.error("Could not restore company", {
+                    description: err instanceof DuplicateCompanyError ? err.message : errorMessage(err, ""),
+                  }),
+                );
               },
             },
           });
         } catch (err) {
           console.error(err);
-          toast.error("Could not delete company");
+          toast.error("Could not delete company", { description: errorMessage(err, "") || undefined });
         }
       },
     });
@@ -342,7 +382,7 @@ export function CompanyGraphApp() {
       setTimeout(() => controller.current?.reset(), 900);
     } catch (err) {
       console.error(err);
-      toast.error(err instanceof ImportError ? err.message : "Import failed", { id });
+      toast.error(errorMessage(err, "Import failed"), { id });
     }
   }, []);
 
@@ -362,14 +402,47 @@ export function CompanyGraphApp() {
     [runInsert],
   );
 
+  // Companies saved in this browser before accounts existed: offer to move them in, once.
+  useEffect(() => {
+    const dismissKey = `${LEGACY_DONE_KEY}:${user.id}`;
+    if (storageGet(LEGACY_DONE_KEY) || storageGet(dismissKey)) return;
+    let cancelled = false;
+    let toastId: string | number | undefined;
+    void readLegacyCompanies().then((legacy) => {
+      const mine = legacy.filter((c) => !c.sample);
+      if (cancelled || !mine.length) return;
+      const n = mine.length;
+      toastId = toast(`Found ${n} ${n === 1 ? "company" : "companies"} saved in this browser`, {
+        description: "They were saved before accounts existed. Import them into your account?",
+        duration: Infinity,
+        action: {
+          label: "Import",
+          onClick: () => {
+            storageSet(LEGACY_DONE_KEY, "1");
+            void runInsert(`Importing ${n} companies…`, () => bulkInsert(mine));
+          },
+        },
+        cancel: { label: "Dismiss", onClick: () => storageSet(dismissKey, "1") },
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (toastId !== undefined) toast.dismiss(toastId);
+    };
+  }, [user.id, runInsert]);
+
   const removeSample = useCallback(() => {
     setConfirm({
       title: "Remove sample data?",
       description: `Deletes the ${sampleCount} sample companies. Companies you added or imported are kept.`,
       confirmLabel: "Remove sample data",
       onConfirm: async () => {
-        const n = await removeSampleData();
-        toast.success(`Removed ${n} sample companies`);
+        try {
+          const n = await removeSampleData();
+          toast.success(`Removed ${n} sample companies`);
+        } catch (err) {
+          toast.error("Could not remove sample data", { description: errorMessage(err, "") || undefined });
+        }
       },
     });
   }, [sampleCount]);
@@ -377,12 +450,16 @@ export function CompanyGraphApp() {
   const deleteAll = useCallback(() => {
     setConfirm({
       title: "Delete all companies?",
-      description: `This permanently deletes all ${companies.length} companies. Export a backup first if you might need them.`,
+      description: `This deletes all ${companies.length} companies from your account, on every device. Export a backup first if you might need them.`,
       confirmLabel: "Delete everything",
       onConfirm: async () => {
-        await clearAll();
-        selectCompany(null);
-        toast.success("Database cleared");
+        try {
+          await clearAll();
+          selectCompany(null);
+          toast.success("All companies deleted");
+        } catch (err) {
+          toast.error("Could not delete companies", { description: errorMessage(err, "") || undefined });
+        }
       },
     });
   }, [companies.length, selectCompany]);
@@ -477,6 +554,7 @@ export function CompanyGraphApp() {
             onFillMissing={fillAllMissing}
           />
         }
+        account={<UserMenu />}
         visibleCount={visible.length}
         totalCount={companies.length}
         sidebarOpen={sidebarOpen}

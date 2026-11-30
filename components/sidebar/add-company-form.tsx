@@ -246,7 +246,7 @@ export function AddCompanyForm({ suggestions, onCreated, onOpenExisting, onCance
       } else if (err instanceof ValidationError) {
         setErrors({ website: err.message });
       } else {
-        setErrors({ website: "Could not save. Please try again." });
+        setErrors({ website: err instanceof Error && err.message ? err.message : "Could not save. Please try again." });
         console.error(err);
       }
     } finally {

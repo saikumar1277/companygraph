@@ -3,6 +3,8 @@ import { CAREERS_PATH_RE, ensureProtocol, normalizeDomain, normalizeWebsite } fr
 import type { EnrichedDetails, EnrichResponse } from "@/lib/enrich/types";
 import { extractDetails, isChallengePage } from "@/lib/enrich/parse";
 import { fetchPublic, readTextLimited, toLookupError } from "@/lib/enrich/safe-fetch";
+import { readSessionToken, SESSION_COOKIE } from "@/lib/server/session";
+import { clientIp, rateLimit } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -102,6 +104,17 @@ async function lookupHomepage(homepage: URL): Promise<CachedLookup> {
 }
 
 export async function GET(request: NextRequest) {
+  // Only signed-in users may use the lookup, so the public site isn't an open web proxy.
+  let signedIn = false;
+  try {
+    signedIn = Boolean(readSessionToken(request.cookies.get(SESSION_COOKIE)?.value));
+  } catch {
+    return json({ ok: false, error: "The server isn't configured yet" }, 500);
+  }
+  if (!signedIn) return json({ ok: false, error: "Please sign in to look up companies" }, 401);
+  const limit = rateLimit(`enrich:${clientIp(request.headers)}`, 120, 10 * 60 * 1000);
+  if (!limit.ok) return json({ ok: false, error: "Too many lookups. Try again in a few minutes" }, 429);
+
   const raw = (request.nextUrl.searchParams.get("url") ?? "").trim();
   if (!raw || raw.length > 2048) return json({ ok: false, error: "Enter a website to look up" }, 400);
 

@@ -1,14 +1,17 @@
 "use client";
 
 import { useLiveQuery } from "dexie-react-hooks";
-import { db } from "@/lib/db";
+import { activeDb } from "@/lib/db";
 import type { Company } from "@/types/company";
 
 /**
- * Live view of every company. Dexie re-runs the query whenever the table
- * changes, from this tab or any other.
+ * Live view of the signed-in user's companies (from the local cache, which
+ * syncs with the server). Re-runs whenever the cache changes.
  * Returns `undefined` while the first read is in flight.
  */
-export function useCompanies(): Company[] | undefined {
-  return useLiveQuery(() => db.companies.orderBy("name").toArray(), []);
+export function useCompanies(userId: string): Company[] | undefined {
+  return useLiveQuery(() => {
+    const db = activeDb();
+    return db ? db.companies.orderBy("name").toArray() : [];
+  }, [userId]);
 }

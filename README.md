@@ -1,10 +1,12 @@
 # CompanyGraph
 
-A local-first job-search tracker. You see your companies as an interactive force-directed knowledge graph, not a table.
+A job-search tracker that shows your companies as an interactive force-directed knowledge graph, not a table.
 
-Everything is stored in your browser (IndexedDB). There are no accounts, no servers and no paid APIs.
+Each person signs in with a username and a 4-digit PIN. Companies are saved in a Supabase database, so they sync across devices. No paid APIs are used.
 
 ## Run it
+
+First set up the database and `.env.local` (see [Setup](#setup)), then:
 
 ```bash
 npm install
@@ -26,7 +28,7 @@ npm run build && npm start   # production
 - **Logos.** Company logos appear in the editor header and hover card. If a logo can't load, the status dot is shown instead.
 - **Autosave.** Edits save automatically, and invalid fields are held back and flagged. Deleting asks for confirmation and gives you a toast with Undo.
 - **Import and export.** You can import CSV or JSON; common header aliases work, such as `Company`, `URL` and `Stage`. You can export the whole database as CSV or JSON.
-- **Sample data.** Use the database menu to load a sample dataset or 2,000 synthetic companies for stress testing. "Remove sample data" deletes only those records.
+- **Sample data.** Use the Data menu to load a sample dataset or 2,000 synthetic companies for stress testing. "Remove sample data" deletes only those records.
 
 ### Keyboard
 
@@ -37,6 +39,39 @@ npm run build && npm start   # production
 | `]` | Toggle sidebar |
 | `Esc` | Close panel / clear search |
 | `⌘V` / `Ctrl+V` | Paste a website link to add it (outside text fields) |
+
+## Accounts & database
+
+Companies are stored in **Supabase** (Postgres), one account per person:
+
+- **Sign in with a username and a 4-digit PIN.** Usernames are unique, ignoring case ("Alice" and "alice" are the same name). Each account only ever sees its own companies.
+- **Sync across devices.** The app keeps a local copy in the browser so the graph stays instant. It syncs with the database when you sign in, when the tab regains focus, and every 2 minutes. Signing out removes the local copy from that browser.
+- **How the data is protected:**
+  - The browser never talks to Supabase directly. The app's own server (the Next.js API routes) uses the service key and filters every query by the signed-in user.
+  - Row Level Security is on with no policies, so Supabase's public key can read nothing.
+  - Sessions are signed, httpOnly cookies that last 30 days.
+- **How the PIN is protected:**
+  - The 10,000 possible PINs are hashed with scrypt, a per-user salt and a server-side pepper.
+  - Every sign-in attempt is counted in the database before the PIN is checked. The first wrong PIN is free. After that, each wrong PIN makes the account wait before the next try, and the wait doubles every time: 1 min after the 2nd, 2 min after the 3rd, 4 min after the 4th, then 8, 16, 32 min… up to 24 hours. The sign-in screen shows a countdown, and the right PIN resets the count.
+  - The schedule lives in `LOGIN_BACKOFF` in `lib/server/auth.ts`.
+  - Very common PINs such as 1234 and 0000 are refused at sign-up.
+- **Trade-offs:**
+  - There's no email recovery. A forgotten PIN can be reset by deleting the user's row in Supabase (Table Editor → `app_users`), which also deletes their companies, or by asking the app owner.
+  - Someone who knows your username can make you wait by typing wrong PINs; that's the price of a short PIN.
+  - Edits need a connection; offline edits aren't queued.
+  - Free Supabase projects pause after a week without activity. Resume them from the dashboard.
+
+### Setup
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. In the project, open **SQL Editor → New query**, paste the contents of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
+   - If you ran an older `schema.sql` before, also run [`supabase/migrations/002_login_backoff.sql`](supabase/migrations/002_login_backoff.sql) once. The sign-in screen says so if it's needed.
+3. Copy `.env.example` to `.env.local` and fill in:
+   - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, from **Project Settings → API**.
+   - `SESSION_SECRET` and `PIN_PEPPER`, two random strings. The file shows a command that generates them.
+4. Run `npm run dev`. To deploy to Vercel, add the same four variables in the Vercel project settings.
+
+Companies saved in a browser before accounts existed are offered for import the first time you sign in there.
 
 ## Auto-fill
 

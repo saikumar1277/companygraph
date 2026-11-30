@@ -1,5 +1,5 @@
-import { CompanyGraphApp } from "@/components/app/company-graph-app";
+import { AuthGate } from "@/components/auth/auth-gate";
 
 export default function Page() {
-  return <CompanyGraphApp />;
+  return <AuthGate />;
 }
