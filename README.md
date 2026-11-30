@@ -1,3 +1,7 @@
+<img width="1469" height="883" alt="Screenshot 2026-11-29 at 8 39 11 PM" src="https://github.com/user-attachments/assets/8be5f7f3-abe2-4bbf-ba41-2853ad88058d" />
+<img width="1464" height="826" alt="Screenshot 2026-11-29 at 8 39 30 PM" src="https://github.com/user-attachments/assets/9e1c2766-6a61-428d-8802-23c33f92fb69" />
+
+
 # CompanyGraph
 
 A job-search tracker that shows your companies as an interactive force-directed knowledge graph, not a table.
